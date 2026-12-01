@@ -1,0 +1,46 @@
+{
+  "table": "test.clases",
+  "description": "Asignación de una materia a un grado en un año escolar, con el profesor que la dicta. Una fila por grado + materia + año.",
+  "columns": [
+    {
+      "name": "id",
+      "type": "integer",
+      "description": "Identificador de la clase (PK)."
+    },
+    {
+      "name": "grado_id",
+      "type": "smallint",
+      "description": "Grado (FK a test.grados.id)."
+    },
+    {
+      "name": "materia_id",
+      "type": "smallint",
+      "description": "Materia (FK a test.materias.id)."
+    },
+    {
+      "name": "profesor_id",
+      "type": "integer",
+      "description": "Profesor que la dicta (FK a test.profesores.id)."
+    },
+    {
+      "name": "anio_escolar",
+      "type": "smallint",
+      "description": "Año escolar, ej. 2026."
+    },
+    {
+      "name": "horas_semanales",
+      "type": "smallint",
+      "description": "Horas de clase por semana."
+    }
+  ],
+  "relationships": [
+    "test.clases.grado_id -> test.grados.id",
+    "test.clases.materia_id -> test.materias.id",
+    "test.clases.profesor_id -> test.profesores.id",
+    "test.notas.clase_id -> test.clases.id"
+  ],
+  "notes": "Es el puente entre notas y materia/profesor: notas -> clases -> materias.",
+  "example_questions": [
+    "¿Cuántas horas semanales dicta cada profesor?"
+  ]
+}

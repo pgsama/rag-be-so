@@ -1,0 +1,18 @@
+{
+  "supabase": {
+    "db_url": "postgresql://postgres.TU_PROJECT_REF:TU_PASSWORD@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+    "chat_table": "chat_messages"
+  },
+  "deepseek": {
+    "api_key": "sk-TU_API_KEY_DE_DEEPSEEK",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-chat",
+    "temperature": 0.2
+  },
+  "rag": {
+    "history_messages": 6,
+    "max_tables_in_context": 8,
+    "max_rows": 100,
+    "statement_timeout_ms": 15000
+  }
+}

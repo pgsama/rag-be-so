@@ -1,0 +1,57 @@
+{
+  "table": "test.matriculas",
+  "description": "Matrícula de un estudiante en un grado para un año escolar. Una fila por estudiante y año. Notas y asistencia apuntan a la matrícula.",
+  "columns": [
+    {
+      "name": "id",
+      "type": "integer",
+      "description": "Identificador de la matrícula (PK)."
+    },
+    {
+      "name": "estudiante_id",
+      "type": "integer",
+      "description": "Estudiante (FK a test.estudiantes.id)."
+    },
+    {
+      "name": "grado_id",
+      "type": "smallint",
+      "description": "Grado en el que está matriculado (FK a test.grados.id)."
+    },
+    {
+      "name": "anio_escolar",
+      "type": "smallint",
+      "description": "Año escolar. Solo hay datos de 2026."
+    },
+    {
+      "name": "fecha_matricula",
+      "type": "date",
+      "description": "Fecha en que se matriculó."
+    },
+    {
+      "name": "estado",
+      "type": "text",
+      "description": "Estado de la matrícula.",
+      "allowed_values": [
+        "activa",
+        "retirado",
+        "trasladado"
+      ]
+    },
+    {
+      "name": "pension_mensual",
+      "type": "numeric(8,2)",
+      "description": "Pensión mensual en soles (S/). Primaria 450, Secundaria 520; algunos con 10% de descuento por hermanos."
+    }
+  ],
+  "relationships": [
+    "test.matriculas.estudiante_id -> test.estudiantes.id",
+    "test.matriculas.grado_id -> test.grados.id",
+    "test.notas.matricula_id -> test.matriculas.id",
+    "test.asistencia.matricula_id -> test.matriculas.id"
+  ],
+  "notes": "Alumnos actuales: estado = 'activa'. Ingreso mensual por pensiones = sum(pension_mensual) de matrículas activas.",
+  "example_questions": [
+    "¿Cuántos alumnos se retiraron este año?",
+    "¿Cuánto se recauda al mes en pensiones?"
+  ]
+}

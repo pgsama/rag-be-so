@@ -1,0 +1,73 @@
+{
+  "table": "test.estudiantes",
+  "description": "Estudiantes del colegio (datos personales). Una fila por estudiante. El grado y el año están en test.matriculas.",
+  "columns": [
+    {
+      "name": "id",
+      "type": "integer",
+      "description": "Identificador del estudiante (PK)."
+    },
+    {
+      "name": "nombres",
+      "type": "text",
+      "description": "Nombres del estudiante."
+    },
+    {
+      "name": "apellidos",
+      "type": "text",
+      "description": "Apellidos (paterno y materno)."
+    },
+    {
+      "name": "dni",
+      "type": "char(8)",
+      "description": "Documento de identidad, único."
+    },
+    {
+      "name": "fecha_nacimiento",
+      "type": "date",
+      "description": "Fecha de nacimiento. Edad: date_part('year', age(fecha_nacimiento))."
+    },
+    {
+      "name": "genero",
+      "type": "char(1)",
+      "description": "Género.",
+      "allowed_values": [
+        "M",
+        "F"
+      ]
+    },
+    {
+      "name": "distrito",
+      "type": "text",
+      "description": "Distrito donde vive."
+    },
+    {
+      "name": "nombre_apoderado",
+      "type": "text",
+      "description": "Nombre del padre, madre o apoderado."
+    },
+    {
+      "name": "telefono_apoderado",
+      "type": "text",
+      "description": "Celular del apoderado."
+    },
+    {
+      "name": "fecha_ingreso",
+      "type": "date",
+      "description": "Fecha en que ingresó al colegio."
+    },
+    {
+      "name": "activo",
+      "type": "boolean",
+      "description": "false si se retiró o trasladó."
+    }
+  ],
+  "relationships": [
+    "test.matriculas.estudiante_id -> test.estudiantes.id"
+  ],
+  "notes": "Nombre completo: nombres || ' ' || apellidos.",
+  "example_questions": [
+    "¿Cuántos estudiantes hay por distrito?",
+    "¿Cuántas alumnas hay en Primaria?"
+  ]
+}

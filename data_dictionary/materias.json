@@ -1,0 +1,46 @@
+{
+  "table": "test.materias",
+  "description": "Materias (cursos) que se dictan. Son 8 y todas se dictan en todos los grados.",
+  "columns": [
+    {
+      "name": "id",
+      "type": "smallint",
+      "description": "Identificador de la materia (PK)."
+    },
+    {
+      "name": "nombre",
+      "type": "text",
+      "description": "Nombre de la materia.",
+      "allowed_values": [
+        "Matemática",
+        "Comunicación",
+        "Inglés",
+        "Ciencia y Tecnología",
+        "Ciencias Sociales",
+        "Arte y Cultura",
+        "Educación Física",
+        "Educación Religiosa"
+      ]
+    },
+    {
+      "name": "area",
+      "type": "text",
+      "description": "Área a la que pertenece.",
+      "allowed_values": [
+        "Ciencias",
+        "Letras",
+        "Idiomas",
+        "Artes",
+        "Deporte",
+        "Formación"
+      ]
+    }
+  ],
+  "relationships": [
+    "test.clases.materia_id -> test.materias.id"
+  ],
+  "notes": "Los nombres llevan tilde; para buscar usar ILIKE, ej. nombre ILIKE '%matem%'.",
+  "example_questions": [
+    "¿En qué materia tienen el promedio más bajo?"
+  ]
+}
