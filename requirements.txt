@@ -1,5 +1,6 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
-asyncpg>=0.29
+aiomysql>=0.2
+cryptography>=42
 openai>=1.40
 pydantic>=2.7

@@ -14,7 +14,7 @@ log = logging.getLogger("rag")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.init_pool()
-    rag.dictionary()  # carga el diccionario al arrancar
+    await rag.dictionary().reload()  # carga rag.diccionario al arrancar
     yield
     await db.close_pool()
 
@@ -27,7 +27,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "tables_in_dictionary": len(rag.dictionary().tables)}
+    d = rag.dictionary()
+    return {"status": "ok", "tables_in_dictionary": len(d.tables), "routines_in_dictionary": len(d.routines)}
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -38,7 +39,7 @@ async def chat(req: ChatRequest):
         log.exception("Error generando respuesta")
         raise HTTPException(status_code=502, detail=f"Error al generar la respuesta: {e}") from e
     row = await db.save_message(req.user_id, req.prompt, result.answer, result.sql)
-    return ChatResponse(**dict(row))
+    return ChatResponse(**row)
 
 
 @app.get("/history", response_model=HistoryResponse)
@@ -50,7 +51,7 @@ async def history(
     limit: int = Query(10, ge=1, le=50),
 ):
     rows, has_more = await db.history_page(user_id, cursor, limit)
-    items = [Message(**dict(r)) for r in rows]
+    items = [Message(**r) for r in rows]
     return HistoryResponse(
         items=items,
         next_cursor=items[-1].id if has_more and items else None,
@@ -60,6 +61,7 @@ async def history(
 
 @app.post("/dictionary/reload")
 async def reload_dictionary():
-    """Recarga los .json de data_dictionary/ sin reiniciar el servidor."""
-    rag.dictionary().reload()
-    return {"tables": [t.name for t in rag.dictionary().tables]}
+    """Recarga rag.diccionario sin reiniciar el servidor (tras editarlo o tras scripts.build_dictionary)."""
+    d = rag.dictionary()
+    await d.reload()
+    return {"tables": len(d.tables), "routines": len(d.routines)}

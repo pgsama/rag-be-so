@@ -11,20 +11,23 @@ from .dictionary import DataDictionary
 log = logging.getLogger(__name__)
 
 _FORBIDDEN = re.compile(
-    r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|call|vacuum|"
-    r"reindex|lock|listen|notify|pg_sleep|pg_terminate_backend|pg_cancel_backend)\b",
+    r"\b(insert|update|delete|merge|drop|alter|create|truncate|rename|grant|revoke|call|do|"
+    r"handler|load|into|outfile|dumpfile|lock|unlock|set|flush|kill|shutdown|install|uninstall|"
+    r"sleep|benchmark|get_lock|release_lock|load_file)\b",
     re.IGNORECASE,
 )
 
-PLANNER_PROMPT = """Eres un asistente que responde preguntas sobre los datos de una base PostgreSQL (Supabase).
+PLANNER_PROMPT = """Eres un asistente que responde preguntas sobre los datos de una base MySQL 8.
 Solo puedes usar las tablas y columnas descritas en el DICCIONARIO DE DATOS. No inventes tablas ni columnas.
+Los procedimientos y funciones del diccionario sirven para entender la lógica del negocio y para responder
+preguntas sobre ellos; no los ejecutes (nada de CALL).
 
 Responde SIEMPRE con un único objeto JSON, sin texto adicional, con esta forma:
 {{"needs_query": true|false, "sql": "<consulta o null>", "answer": "<respuesta o null>"}}
 
 - Si para responder hace falta consultar datos: needs_query=true y en "sql" una sola sentencia SELECT
-  (puede empezar con WITH) válida para PostgreSQL, sin punto y coma final. Usa nombres calificados
-  (esquema.tabla). No modifiques datos.
+  (puede empezar con WITH) válida para MySQL 8, sin punto y coma final. Usa nombres calificados
+  (esquema.tabla) y alias de columna únicos (la consulta se envuelve en una subconsulta). No modifiques datos.
 - Si la pregunta se responde sin consultar (saludo, aclaración, algo que ya está en la conversación,
   o algo que no está en el diccionario): needs_query=false y en "answer" la respuesta.
 - Usa la conversación previa para resolver referencias como "¿y el mes pasado?" o "de esos, ¿cuáles...?".
@@ -45,13 +48,10 @@ class RagResult:
     sql: str | None
 
 
-_dictionary: DataDictionary | None = None
+_dictionary = DataDictionary()
 
 
 def dictionary() -> DataDictionary:
-    global _dictionary
-    if _dictionary is None:
-        _dictionary = DataDictionary()
     return _dictionary
 
 
@@ -71,7 +71,7 @@ def _clean_sql(sql: str) -> str:
         raise ValueError("Solo se permiten consultas SELECT")
     # Se quitan los literales de texto antes de buscar palabras prohibidas,
     # para no rechazar algo como WHERE estado = 'update'.
-    if _FORBIDDEN.search(re.sub(r"'(?:[^']|'')*'", "''", sql)):
+    if _FORBIDDEN.search(re.sub(r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.|\"\")*\"", "''", sql)):
         raise ValueError("La consulta contiene palabras no permitidas")
     return sql
 
@@ -93,8 +93,8 @@ async def answer(user_id: str, prompt: str) -> RagResult:
 
     # Para elegir tablas se usa la pregunta actual + las últimas preguntas (para preguntas de seguimiento).
     retrieval_text = " ".join([h["question"] for h in history[-2:]] + [prompt])
-    tables = dictionary().relevant(retrieval_text, settings.max_tables_in_context)
-    dict_context = "\n\n".join(t.as_context() for t in tables) or "(vacío)"
+    entries = dictionary().relevant(retrieval_text, settings.max_tables_in_context, settings.max_routines_in_context)
+    dict_context = "\n\n".join(e.as_context() for e in entries) or "(vacío)"
 
     messages = [
         {"role": "system", "content": PLANNER_PROMPT.format(dictionary=dict_context)},
@@ -120,7 +120,7 @@ async def answer(user_id: str, prompt: str) -> RagResult:
             sql = _clean_sql(plan.get("sql") or "")
             rows = await db.run_readonly_query(sql, settings.max_rows, settings.statement_timeout_ms)
             break
-        except Exception as e:  # SQL inválido o error de Postgres
+        except Exception as e:  # SQL inválido o error de MySQL
             last_error = str(e)
             log.warning("Fallo de SQL (intento %s): %s | %s", attempt + 1, last_error, plan.get("sql"))
             messages += [

@@ -1,7 +1,16 @@
 {
-  "supabase": {
-    "db_url": "postgresql://postgres.TU_PROJECT_REF:TU_PASSWORD@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
-    "chat_table": "chat_messages"
+  "mysql": {
+    "host": "TU_HOST",
+    "port": 3306,
+    "user": "TU_USUARIO",
+    "password": "TU_PASSWORD",
+    "rag_schema": "rag",
+    "schemas": [
+      "esquema1",
+      "esquema2"
+    ],
+    "ssl": false,
+    "ssl_ca": null
   },
   "deepseek": {
     "api_key": "sk-TU_API_KEY_DE_DEEPSEEK",
@@ -12,6 +21,7 @@
   "rag": {
     "history_messages": 6,
     "max_tables_in_context": 8,
+    "max_routines_in_context": 4,
     "max_rows": 100,
     "statement_timeout_ms": 15000
   }

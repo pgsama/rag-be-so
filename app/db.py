@@ -1,127 +1,213 @@
-"""Pool de conexiones a Supabase (PostgreSQL) y acceso a la tabla del chat."""
-from datetime import datetime
+"""Pool de conexiones a MySQL, tablas propias de la app (esquema rag) y ejecución de consultas."""
+import json
+import ssl
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
-import asyncpg
+import aiomysql
 
 from .config import get_settings
 
-_pool: asyncpg.Pool | None = None
+_pool: aiomysql.Pool | None = None
 
 
-async def init_pool() -> None:
-    global _pool
-    settings = get_settings()
-    # statement_cache_size=0 es necesario con el pooler de Supabase (pgbouncer en modo transacción).
-    _pool = await asyncpg.create_pool(
-        dsn=settings.supabase.db_url,
-        min_size=1,
-        max_size=10,
-        statement_cache_size=0,
+def _ssl_context() -> ssl.SSLContext | None:
+    s = get_settings().mysql
+    if not s.ssl:
+        return None
+    return ssl.create_default_context(cafile=s.ssl_ca)
+
+
+async def create_pool(maxsize: int = 10) -> aiomysql.Pool:
+    s = get_settings().mysql
+    return await aiomysql.create_pool(
+        host=s.host,
+        port=s.port,
+        user=s.user,
+        password=s.password,
+        ssl=_ssl_context(),
+        charset="utf8mb4",
+        autocommit=True,
+        minsize=1,
+        maxsize=maxsize,
+        cursorclass=aiomysql.DictCursor,
     )
-    await ensure_chat_table()
+
+
+async def init_pool(create_tables: bool = True) -> None:
+    global _pool
+    _pool = await create_pool()
+    if create_tables:
+        await ensure_tables()
 
 
 async def close_pool() -> None:
     global _pool
     if _pool is not None:
-        await _pool.close()
+        _pool.close()
+        await _pool.wait_closed()
         _pool = None
 
 
-def pool() -> asyncpg.Pool:
+def pool() -> aiomysql.Pool:
     if _pool is None:
         raise RuntimeError("El pool de base de datos no está inicializado")
     return _pool
 
 
-def _table() -> str:
-    return get_settings().supabase.chat_table
+async def fetchall(sql: str, args: Any = None) -> list[dict]:
+    async with pool().acquire() as conn, conn.cursor() as cur:
+        await cur.execute(sql, args)
+        return list(await cur.fetchall())
 
 
-async def ensure_chat_table() -> None:
-    t = _table()
-    idx = t.replace(".", "_") + "_user_id_id_idx"
-    async with pool().acquire() as conn:
-        await conn.execute(
-            f"""
-            create table if not exists {t} (
-                id          bigserial primary key,
-                user_id     text        not null,
-                question    text        not null,
-                answer      text        not null,
-                sql_query   text,
-                created_at  timestamptz not null default now()
-            );
-            create index if not exists {idx} on {t} (user_id, id desc);
-            """
+async def execute(sql: str, args: Any = None) -> int:
+    """Ejecuta una sentencia y devuelve el último id insertado."""
+    async with pool().acquire() as conn, conn.cursor() as cur:
+        await cur.execute(sql, args)
+        return cur.lastrowid
+
+
+# --- Tablas propias (esquema rag) ---------------------------------------------------------------
+
+def _ddl() -> list[str]:
+    s = get_settings().mysql
+    return [
+        f"""
+        create table if not exists {s.chat_table} (
+            id          bigint unsigned not null auto_increment primary key,
+            user_id     varchar(200)    not null,
+            question    text            not null,
+            answer      mediumtext      not null,
+            sql_query   text            null,
+            created_at  datetime(3)     not null default current_timestamp(3),
+            key idx_chat_user_id (user_id, id)
+        ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci
+        comment='Historial de preguntas y respuestas del chat RAG'
+        """,
+        f"""
+        create table if not exists {s.dictionary_table} (
+            id                  int unsigned    not null auto_increment primary key,
+            esquema             varchar(64)     not null,
+            objeto              varchar(64)     not null,
+            tipo                enum('tabla','vista','procedimiento','funcion') not null,
+            descripcion         text            null     comment 'Qué representa la tabla o qué hace la rutina',
+            descripcion_manual  tinyint(1)      not null default 0
+                                comment '1 = editada a mano; scripts.build_dictionary no la sobrescribe',
+            detalle             json            not null comment 'Columnas, PK y FK; o parámetros y tablas usadas',
+            notas               text            null     comment 'Reglas de negocio escritas a mano',
+            activo              tinyint(1)      not null default 1 comment '0 = no se envía al modelo',
+            filas_aprox         bigint          null,
+            firma               char(64)        null     comment 'Hash de la estructura al generar la descripción',
+            actualizado_en      datetime        not null default current_timestamp on update current_timestamp,
+            unique key uq_diccionario_objeto (esquema, objeto, tipo)
+        ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci
+        comment='Diccionario de datos que usa el RAG como contexto'
+        """,
+    ]
+
+
+async def ensure_tables() -> None:
+    """Crea solo las tablas que falten: así basta con SELECT/INSERT/UPDATE/DELETE si ya existen."""
+    rag_schema = get_settings().mysql.rag_schema
+    existing = {
+        r["t"] for r in await fetchall(
+            "select table_name t from information_schema.tables where table_schema = %s", (rag_schema,)
         )
+    }
+    for name, stmt in zip(("chat_messages", "diccionario"), _ddl()):
+        if name not in existing:
+            await execute(stmt)
 
 
-async def save_message(user_id: str, question: str, answer: str, sql_query: str | None) -> asyncpg.Record:
-    async with pool().acquire() as conn:
-        return await conn.fetchrow(
-            f"""
-            insert into {_table()} (user_id, question, answer, sql_query)
-            values ($1, $2, $3, $4)
-            returning id, user_id, question, answer, sql_query, created_at
-            """,
-            user_id, question, answer, sql_query,
-        )
+# --- Chat ---------------------------------------------------------------------------------------
+
+_MSG_COLS = "id, user_id, question, answer, sql_query, created_at"
 
 
-async def recent_messages(user_id: str, limit: int) -> list[asyncpg.Record]:
+async def save_message(user_id: str, question: str, answer: str, sql_query: str | None) -> dict:
+    t = get_settings().mysql.chat_table
+    new_id = await execute(
+        f"insert into {t} (user_id, question, answer, sql_query) values (%s, %s, %s, %s)",
+        (user_id, question, answer, sql_query),
+    )
+    rows = await fetchall(f"select {_MSG_COLS} from {t} where id = %s", (new_id,))
+    return rows[0]
+
+
+async def recent_messages(user_id: str, limit: int) -> list[dict]:
     """Últimos `limit` intercambios del usuario, en orden cronológico (antiguo -> reciente)."""
     if limit <= 0:
         return []
-    async with pool().acquire() as conn:
-        rows = await conn.fetch(
-            f"""
-            select id, question, answer, sql_query, created_at
-            from {_table()}
-            where user_id = $1
-            order by id desc
-            limit $2
-            """,
-            user_id, limit,
-        )
+    rows = await fetchall(
+        f"select {_MSG_COLS} from {get_settings().mysql.chat_table} "
+        "where user_id = %s order by id desc limit %s",
+        (user_id, limit),
+    )
     return list(reversed(rows))
 
 
-async def history_page(user_id: str, cursor: int | None, limit: int) -> tuple[list[asyncpg.Record], bool]:
+async def history_page(user_id: str, cursor: int | None, limit: int) -> tuple[list[dict], bool]:
     """Página de historial, del más reciente al más antiguo.
 
     `cursor` es el id del mensaje más antiguo ya cargado; se devuelven los anteriores a él.
     Se pide limit+1 filas para saber si quedan más sin hacer un count.
     """
-    async with pool().acquire() as conn:
-        rows = await conn.fetch(
-            f"""
-            select id, question, answer, sql_query, created_at
-            from {_table()}
-            where user_id = $1 and ($2::bigint is null or id < $2)
-            order by id desc
-            limit $3
-            """,
-            user_id, cursor, limit + 1,
-        )
+    rows = await fetchall(
+        f"select {_MSG_COLS} from {get_settings().mysql.chat_table} "
+        "where user_id = %s and (%s is null or id < %s) order by id desc limit %s",
+        (user_id, cursor, cursor, limit + 1),
+    )
     has_more = len(rows) > limit
     return rows[:limit], has_more
 
 
+# --- Diccionario --------------------------------------------------------------------------------
+
+async def dictionary_entries() -> list[dict]:
+    """Entradas activas del diccionario (rag.diccionario)."""
+    rows = await fetchall(
+        "select esquema, objeto, tipo, descripcion, detalle, notas, filas_aprox "
+        f"from {get_settings().mysql.dictionary_table} where activo = 1 order by esquema, tipo, objeto"
+    )
+    for r in rows:
+        if isinstance(r["detalle"], (str, bytes)):
+            r["detalle"] = json.loads(r["detalle"])
+    return rows
+
+
+# --- Consultas generadas por el modelo ----------------------------------------------------------
+
 async def run_readonly_query(sql: str, max_rows: int, timeout_ms: int) -> list[dict[str, Any]]:
     """Ejecuta la consulta generada por el modelo en una transacción de solo lectura."""
-    wrapped = f"select * from ({sql}) as _rag_q limit {int(max_rows)}"
-    async with pool().acquire() as conn:
-        async with conn.transaction(readonly=True):
-            await conn.execute(f"set local statement_timeout = {int(timeout_ms)}")
-            rows = await conn.fetch(wrapped)
-    return [{k: _jsonable(v) for k, v in dict(r).items()} for r in rows]
+    # args=None: PyMySQL no interpreta los '%' de la consulta (p. ej. LIKE '%x%').
+    wrapped = f"select /*+ MAX_EXECUTION_TIME({int(timeout_ms)}) */ * from (\n{sql}\n) as _rag_q limit {int(max_rows)}"
+    async with pool().acquire() as conn, conn.cursor() as cur:
+        await cur.execute("start transaction read only")
+        try:
+            await cur.execute(wrapped)
+            rows = await cur.fetchall()
+        finally:
+            await cur.execute("rollback")
+    return [{k: _jsonable(v) for k, v in r.items()} for r in rows]
 
 
 def _jsonable(v: Any) -> Any:
     if v is None or isinstance(v, (str, int, float, bool)):
         return v
-    if isinstance(v, datetime):
+    if isinstance(v, (datetime, date, time)):
         return v.isoformat()
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, timedelta):  # columnas TIME
+        return str(v)
+    if isinstance(v, (bytes, bytearray)):
+        # BIT(n) llega como bytes: b'\x01' -> 1
+        if len(v) <= 8 and any(b < 32 or b > 126 for b in v):
+            return int.from_bytes(v, "big")
+        try:
+            return bytes(v).decode("utf-8")
+        except UnicodeDecodeError:
+            return bytes(v).hex()
     return str(v)
