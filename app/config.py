@@ -49,6 +49,10 @@ class MySQLSettings(BaseModel):
     def dictionary_table(self) -> str:
         return f"`{self.rag_schema}`.`diccionario`"
 
+    @property
+    def module_table(self) -> str:
+        return f"`{self.rag_schema}`.`modulo`"
+
 
 class DeepSeekSettings(BaseModel):
     api_key: str

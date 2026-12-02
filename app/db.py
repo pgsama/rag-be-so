@@ -92,6 +92,7 @@ def _ddl() -> list[str]:
             esquema             varchar(64)     not null,
             objeto              varchar(64)     not null,
             tipo                enum('tabla','vista','procedimiento','funcion') not null,
+            modulo              varchar(40)     null     comment 'Código de rag.modulo',
             descripcion         text            null     comment 'Qué representa la tabla o qué hace la rutina',
             descripcion_manual  tinyint(1)      not null default 0
                                 comment '1 = editada a mano; scripts.build_dictionary no la sobrescribe',
@@ -101,9 +102,20 @@ def _ddl() -> list[str]:
             filas_aprox         bigint          null,
             firma               char(64)        null     comment 'Hash de la estructura al generar la descripción',
             actualizado_en      datetime        not null default current_timestamp on update current_timestamp,
-            unique key uq_diccionario_objeto (esquema, objeto, tipo)
+            unique key uq_diccionario_objeto (esquema, objeto, tipo),
+            key idx_diccionario_modulo (modulo)
         ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci
         comment='Diccionario de datos que usa el RAG como contexto'
+        """,
+        f"""
+        create table if not exists {s.module_table} (
+            codigo          varchar(40)     not null primary key,
+            nombre          varchar(100)    not null,
+            descripcion     text            null comment 'Qué cubre el módulo y significado de sus siglas; se envía al modelo',
+            palabras_clave  text            null comment 'Términos con que el usuario pregunta; se usan para elegir tablas',
+            actualizado_en  datetime        not null default current_timestamp on update current_timestamp
+        ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_unicode_ci
+        comment='Módulos funcionales del sistema para agrupar el diccionario del RAG'
         """,
     ]
 
@@ -116,7 +128,7 @@ async def ensure_tables() -> None:
             "select table_name t from information_schema.tables where table_schema = %s", (rag_schema,)
         )
     }
-    for name, stmt in zip(("chat_messages", "diccionario"), _ddl()):
+    for name, stmt in zip(("chat_messages", "diccionario", "modulo"), _ddl()):
         if name not in existing:
             await execute(stmt)
 
@@ -171,10 +183,13 @@ async def clear_history(user_id: str) -> None:
 # --- Diccionario --------------------------------------------------------------------------------
 
 async def dictionary_entries() -> list[dict]:
-    """Entradas activas del diccionario (rag.diccionario)."""
+    """Entradas activas del diccionario (rag.diccionario), con los datos de su módulo (rag.modulo)."""
+    s = get_settings().mysql
     rows = await fetchall(
-        "select esquema, objeto, tipo, descripcion, detalle, notas, filas_aprox "
-        f"from {get_settings().mysql.dictionary_table} where activo = 1 order by esquema, tipo, objeto"
+        "select d.esquema, d.objeto, d.tipo, d.descripcion, d.detalle, d.notas, d.filas_aprox, d.modulo, "
+        "m.nombre modulo_nombre, m.descripcion modulo_descripcion, m.palabras_clave "
+        f"from {s.dictionary_table} d left join {s.module_table} m on m.codigo = d.modulo "
+        "where d.activo = 1 order by d.esquema, d.tipo, d.objeto"
     )
     for r in rows:
         if isinstance(r["detalle"], (str, bytes)):

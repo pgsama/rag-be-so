@@ -3,8 +3,10 @@
 Recuperación ligera por coincidencia de palabras (sin embeddings). Si el diccionario crece mucho,
 este es el lugar para cambiar a embeddings.
 """
+import math
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 
 from . import db
@@ -14,6 +16,10 @@ _STOPWORDS = {
     "que", "por", "para", "con", "sin", "se", "su", "sus", "es", "son", "cual", "cuales", "cuanto",
     "cuantos", "cuantas", "como", "donde", "cuando", "mas", "menos", "me", "mi", "lo", "le", "les",
     "hay", "este", "esta", "estos", "estas", "the", "of", "and", "or", "to", "in", "for", "is", "are",
+    # palabras de dos letras comunes (las demás se conservan: siglas como HE, NM, NF)
+    "no", "si", "ya", "tu", "yo", "te", "ti", "ni", "va", "ha", "nos", "id", "by", "on", "at", "it", "be",
+    # verbos y pronombres de pregunta
+    "quien", "quienes", "tiene", "tienen", "tuvo", "tuvieron", "hubo", "dame", "muestra", "muestrame", "lista",
     # prefijos habituales de rutinas que no aportan al buscar
     "sp", "usp", "fn", "proc", "tmp", "tb",
 }
@@ -31,7 +37,7 @@ def _tokens(text: str) -> set[str]:
     out = set()
     prev: set[str] = set()
     for w in words:
-        if len(w) < 3 or w in _STOPWORDS:
+        if len(w) < 2 or w in _STOPWORDS:
             prev = set()
             continue
         variants = {w}
@@ -40,6 +46,8 @@ def _tokens(text: str) -> set[str]:
             variants.add(w[:-2])
         if w.endswith("s") and len(w) > 3:
             variants.add(w[:-1])
+        # género: "medico"/"medica", "programados"/"programadas" -> "medic", "programad"
+        variants |= {v[:-1] for v in list(variants) if len(v) > 4 and v[-1] in "ao"}
         out |= variants
         # palabras seguidas unidas: "horas extras" -> "horaextra", para nombres como horaextra_recuperacion
         out |= {p + v for p in prev for v in variants}
@@ -61,6 +69,10 @@ class Entry:
     detalle: dict
     notas: str | None
     filas_aprox: int | None
+    modulo: str | None = None
+    modulo_nombre: str | None = None
+    modulo_descripcion: str | None = None
+    palabras_clave: str | None = None
     tokens: set[str] = field(default_factory=set)
     name_tokens: set[str] = field(default_factory=set)
 
@@ -96,6 +108,8 @@ class Entry:
                 if desc:
                     line += f": {desc}"
                 lines.append(line)
+        if self.modulo_nombre:
+            lines.insert(1, f"Módulo: {self.modulo_nombre}")
         if self.notas:
             lines.append(f"Notas: {self.notas}")
         return "\n".join(lines)
@@ -104,6 +118,7 @@ class Entry:
 class DataDictionary:
     def __init__(self) -> None:
         self.entries: list[Entry] = []
+        self._idf: dict[str, float] = {}
 
     @property
     def tables(self) -> list[Entry]:
@@ -114,27 +129,33 @@ class DataDictionary:
         return [e for e in self.entries if e.is_routine]
 
     async def reload(self) -> None:
+        self.load(await db.dictionary_entries())
+
+    def load(self, rows: list[dict]) -> None:
         entries = []
-        for r in await db.dictionary_entries():
+        for r in rows:
             e = Entry(**r)
             e.name_tokens = _tokens(_split_name(e.objeto))
             cols = " ".join(c["nombre"] for c in e.detalle.get("columnas", []))
-            e.tokens = _tokens(" ".join(filter(None, [_split_name(cols), e.descripcion, e.notas]))) | e.name_tokens
+            text = " ".join(filter(None, [_split_name(cols), e.descripcion, e.notas, e.modulo_nombre, e.palabras_clave]))
+            e.tokens = _tokens(text) | e.name_tokens
             entries.append(e)
         self.entries = entries
+        # Peso por rareza (IDF): "lsgh" distingue más que "dias", que aparece en cientos de objetos.
+        df = Counter(t for e in entries for t in e.tokens)
+        self._idf = {t: math.log(1 + len(entries) / n) for t, n in df.items()}
 
     def relevant(self, text: str, k_tables: int, k_routines: int) -> list[Entry]:
         q = _tokens(text)
+        idf = self._idf
+
+        def score(e: Entry) -> float:
+            return sum(idf.get(t, 0) for t in q & e.tokens) + 2 * sum(idf.get(t, 0) for t in q & e.name_tokens)
 
         def top(items: list[Entry], k: int, fallback: bool) -> list[Entry]:
             if k <= 0 or not items:
                 return []
-            # Ante coincidencias parecidas, primero las que tienen datos: las tablas vacías no responden nada.
-            scored = sorted(
-                ((len(q & e.tokens) + 3 * len(q & e.name_tokens), e) for e in items),
-                key=lambda x: (x[0] > 0 and x[1].filas_aprox != 0, x[0]),
-                reverse=True,
-            )
+            scored = sorted(((score(e), e) for e in items), key=lambda x: x[0], reverse=True)
             picked = [e for s, e in scored[:k] if s > 0]
             return picked or ([e for _, e in scored[:k]] if fallback else [])
 

@@ -128,6 +128,10 @@ async def answer(user_id: str, prompt: str) -> RagResult:
     retrieval_text = " ".join([h["question"] for h in history[-2:]] + [prompt])
     entries = dictionary().relevant(retrieval_text, settings.max_tables_in_context, settings.max_routines_in_context)
     dict_context = "\n\n".join(e.as_context() for e in entries) or "(vacío)"
+    # Descripción y siglas de cada módulo una sola vez, no repetidas en cada tabla.
+    modulos = {e.modulo_nombre: e.modulo_descripcion for e in entries if e.modulo_nombre and e.modulo_descripcion}
+    if modulos:
+        dict_context = "MÓDULOS:\n" + "\n".join(f"- {n}: {d}" for n, d in modulos.items()) + "\n\n" + dict_context
 
     messages = [
         {"role": "system", "content": PLANNER_PROMPT.format(dictionary=dict_context, estilo=ESTILO_RESPUESTA)},
