@@ -29,15 +29,21 @@ def _normalize(text: str) -> str:
 def _tokens(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", _normalize(text))
     out = set()
+    prev: set[str] = set()
     for w in words:
         if len(w) < 3 or w in _STOPWORDS:
+            prev = set()
             continue
-        out.add(w)
+        variants = {w}
         # singular simple: "pedidos" -> "pedido", "ciudades" -> "ciudade"/"ciudad"
         if w.endswith("es") and len(w) > 4:
-            out.add(w[:-2])
+            variants.add(w[:-2])
         if w.endswith("s") and len(w) > 3:
-            out.add(w[:-1])
+            variants.add(w[:-1])
+        out |= variants
+        # palabras seguidas unidas: "horas extras" -> "horaextra", para nombres como horaextra_recuperacion
+        out |= {p + v for p in prev for v in variants}
+        prev = variants
     return out
 
 
@@ -123,9 +129,10 @@ class DataDictionary:
         def top(items: list[Entry], k: int, fallback: bool) -> list[Entry]:
             if k <= 0 or not items:
                 return []
+            # Ante coincidencias parecidas, primero las que tienen datos: las tablas vacías no responden nada.
             scored = sorted(
                 ((len(q & e.tokens) + 3 * len(q & e.name_tokens), e) for e in items),
-                key=lambda x: x[0],
+                key=lambda x: (x[0] > 0 and x[1].filas_aprox != 0, x[0]),
                 reverse=True,
             )
             picked = [e for s, e in scored[:k] if s > 0]
