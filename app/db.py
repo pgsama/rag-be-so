@@ -163,6 +163,11 @@ async def history_page(user_id: str, cursor: int | None, limit: int) -> tuple[li
     return rows[:limit], has_more
 
 
+async def clear_history(user_id: str) -> None:
+    """Borra todos los mensajes del usuario: es el contexto que rag.answer usa en la conversación."""
+    await execute(f"delete from {get_settings().mysql.chat_table} where user_id = %s", (user_id,))
+
+
 # --- Diccionario --------------------------------------------------------------------------------
 
 async def dictionary_entries() -> list[dict]:

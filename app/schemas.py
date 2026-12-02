@@ -8,6 +8,10 @@ class ChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=4000)
 
 
+class ClearHistoryRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=200)
+
+
 class Message(BaseModel):
     id: int
     question: str

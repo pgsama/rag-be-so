@@ -17,6 +17,22 @@ _FORBIDDEN = re.compile(
     re.IGNORECASE,
 )
 
+# Mensajes fijos que ve el usuario final; nunca deben incluir detalles técnicos.
+MENSAJES = {
+    "error": "No fue posible completar tu solicitud en este momento. Por favor, inténtalo nuevamente más tarde.",
+    "sin_datos": "No encontramos información relacionada con tu consulta.",
+    "faltan_datos": "Para continuar, necesitamos que nos proporciones algunos datos adicionales.",
+    "servicio": "Estamos experimentando inconvenientes con el servicio. Por favor, inténtalo nuevamente más tarde.",
+}
+
+ESTILO_RESPUESTA = """Reglas para cualquier texto que vea el usuario:
+- Lenguaje sencillo, natural y profesional, sin tecnicismos ni términos informáticos.
+- Nunca menciones bases de datos, tablas, columnas, consultas, SQL, procedimientos, API, código,
+  errores técnicos ni cómo funciona el sistema por dentro.
+- No inventes información que no esté en los datos. Si no la tienes, di: "No encontramos información
+  relacionada con tu consulta". Si falta un dato para responder, pídelo con amabilidad.
+- Respuestas breves, directas y enfocadas solo en lo que el usuario necesita saber."""
+
 PLANNER_PROMPT = """Eres un asistente que responde preguntas sobre los datos de una base MySQL 8.
 Solo puedes usar las tablas y columnas descritas en el DICCIONARIO DE DATOS. No inventes tablas ni columnas.
 Los procedimientos y funciones del diccionario sirven para entender la lógica del negocio y para responder
@@ -31,15 +47,20 @@ Responde SIEMPRE con un único objeto JSON, sin texto adicional, con esta forma:
 - Si la pregunta se responde sin consultar (saludo, aclaración, algo que ya está en la conversación,
   o algo que no está en el diccionario): needs_query=false y en "answer" la respuesta.
 - Usa la conversación previa para resolver referencias como "¿y el mes pasado?" o "de esos, ¿cuáles...?".
+- El texto de "answer" lo lee el usuario final y debe cumplir las REGLAS DE ESTILO.
+
+REGLAS DE ESTILO:
+{estilo}
 
 DICCIONARIO DE DATOS:
 {dictionary}
 """
 
-ANSWER_PROMPT = """Eres un asistente de análisis de datos. Responde la pregunta del usuario en el mismo
-idioma en que la hizo, de forma clara y breve, basándote ÚNICAMENTE en los resultados de la consulta.
-Si los resultados están vacíos, dilo. No muestres el SQL salvo que te lo pidan. Puedes usar Markdown
-(listas o tablas) cuando ayude a leer los datos."""
+ANSWER_PROMPT = f"""Eres un asistente que atiende a usuarios finales. Responde la pregunta del usuario en el
+mismo idioma en que la hizo, basándote ÚNICAMENTE en los datos proporcionados. Puedes usar Markdown
+(listas o tablas) cuando ayude a leer la información; usa encabezados en lenguaje natural, no nombres técnicos.
+
+{ESTILO_RESPUESTA}"""
 
 
 @dataclass
@@ -76,11 +97,11 @@ def _clean_sql(sql: str) -> str:
     return sql
 
 
-def _history_messages(history) -> list[dict]:
+def _history_messages(history, include_sql: bool = True) -> list[dict]:
     msgs = []
     for h in history:
         assistant = h["answer"]
-        if h["sql_query"]:
+        if include_sql and h["sql_query"]:
             assistant += f"\n\n[SQL usado: {h['sql_query']}]"
         msgs.append({"role": "user", "content": h["question"]})
         msgs.append({"role": "assistant", "content": assistant})
@@ -97,7 +118,7 @@ async def answer(user_id: str, prompt: str) -> RagResult:
     dict_context = "\n\n".join(e.as_context() for e in entries) or "(vacío)"
 
     messages = [
-        {"role": "system", "content": PLANNER_PROMPT.format(dictionary=dict_context)},
+        {"role": "system", "content": PLANNER_PROMPT.format(dictionary=dict_context, estilo=ESTILO_RESPUESTA)},
         *_history_messages(history),
         {"role": "user", "content": prompt},
     ]
@@ -114,7 +135,7 @@ async def answer(user_id: str, prompt: str) -> RagResult:
             return RagResult(answer=raw, sql=None)
 
         if not plan.get("needs_query"):
-            return RagResult(answer=plan.get("answer") or "No tengo una respuesta para eso.", sql=None)
+            return RagResult(answer=plan.get("answer") or MENSAJES["sin_datos"], sql=None)
 
         try:
             sql = _clean_sql(plan.get("sql") or "")
@@ -133,19 +154,19 @@ async def answer(user_id: str, prompt: str) -> RagResult:
             ]
 
     if rows is None:
-        return RagResult(
-            answer=f"No pude obtener los datos para responder esa pregunta (error: {last_error}).",
-            sql=sql,
-        )
+        return RagResult(answer=MENSAJES["error"], sql=sql)
+
+    if not rows:
+        return RagResult(answer=MENSAJES["sin_datos"], sql=sql)
 
     results_json = json.dumps(rows, ensure_ascii=False, default=str)
     answer_messages = [
         {"role": "system", "content": ANSWER_PROMPT},
-        *_history_messages(history),
+        *_history_messages(history, include_sql=False),
         {
             "role": "user",
-            "content": f"Pregunta: {prompt}\n\nSQL ejecutado:\n{sql}\n\n"
-            f"Resultados ({len(rows)} filas, máximo {settings.max_rows}):\n{results_json}",
+            "content": f"Pregunta: {prompt}\n\n"
+            f"Datos encontrados ({len(rows)} registros, máximo {settings.max_rows}):\n{results_json}",
         },
     ]
     text = await llm.chat(answer_messages)

@@ -144,6 +144,19 @@ Paginación por cursor para scroll infinito, del mensaje más reciente al más a
 Los `items` llegan del más nuevo al más antiguo; en el frontend inviértelos para mostrarlos en orden
 cronológico. Se usa cursor (id) en lugar de `offset` para que los mensajes nuevos no desplacen las páginas.
 
+### `POST /history/clear`
+
+Botón "Nuevo chat": borra físicamente todo el historial del usuario, que es también el contexto que el
+agente usa en la conversación. Es idempotente (responde 200 aunque no haya mensajes).
+
+```json
+{ "user_id": "usuario-123" }
+```
+
+Respuesta: `{ "cleared": true }`. Devuelve 422 si `user_id` está vacío o falta. Se usa `POST` con cuerpo
+(y no `DELETE`) porque el proxy de Trismegisto solo hace GET/POST; ese proxy toma el `user_id` de la
+sesión, nunca del navegador.
+
 ### Otros
 
 - `GET /health` comprueba que el servicio está vivo y cuántas tablas y rutinas tiene el diccionario.

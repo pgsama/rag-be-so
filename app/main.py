@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import db, rag
-from .schemas import ChatRequest, ChatResponse, HistoryResponse, Message
+from .schemas import ChatRequest, ClearHistoryRequest, ChatResponse, HistoryResponse, Message
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("rag")
@@ -37,7 +37,7 @@ async def chat(req: ChatRequest):
         result = await rag.answer(req.user_id, req.prompt)
     except Exception as e:
         log.exception("Error generando respuesta")
-        raise HTTPException(status_code=502, detail=f"Error al generar la respuesta: {e}") from e
+        raise HTTPException(status_code=502, detail=rag.MENSAJES["servicio"]) from e
     row = await db.save_message(req.user_id, req.prompt, result.answer, result.sql)
     return ChatResponse(**row)
 
@@ -57,6 +57,13 @@ async def history(
         next_cursor=items[-1].id if has_more and items else None,
         has_more=has_more,
     )
+
+
+@app.post("/history/clear")
+async def clear_history(req: ClearHistoryRequest):
+    """Elimina todo el historial (y por tanto el contexto) del usuario para empezar un chat nuevo."""
+    await db.clear_history(req.user_id)
+    return {"cleared": True}
 
 
 @app.post("/dictionary/reload")
