@@ -33,6 +33,10 @@ ESTILO_RESPUESTA = """Reglas para cualquier texto que vea el usuario:
   relacionada con tu consulta". Si falta un dato para responder, pídelo con amabilidad.
 - Respuestas breves, directas y enfocadas solo en lo que el usuario necesita saber."""
 
+# Restos técnicos que el modelo a veces copia del historial a su respuesta.
+_INTERNAL_NOTE = re.compile(r"\s*\[\s*SQL usado\s*:[\s\S]*$", re.IGNORECASE)
+_SQL_BLOCK = re.compile(r"```\s*sql\b[\s\S]*?(```|$)", re.IGNORECASE)
+
 PLANNER_PROMPT = """Eres un asistente que responde preguntas sobre los datos de una base MySQL 8.
 Solo puedes usar las tablas y columnas descritas en el DICCIONARIO DE DATOS. No inventes tablas ni columnas.
 Los procedimientos y funciones del diccionario sirven para entender la lógica del negocio y para responder
@@ -48,6 +52,7 @@ Responde SIEMPRE con un único objeto JSON, sin texto adicional, con esta forma:
   o algo que no está en el diccionario): needs_query=false y en "answer" la respuesta.
 - Usa la conversación previa para resolver referencias como "¿y el mes pasado?" o "de esos, ¿cuáles...?".
 - El texto de "answer" lo lee el usuario final y debe cumplir las REGLAS DE ESTILO.
+- Las notas "[SQL usado: ...]" del historial son internas, solo para ti: nunca las copies en "answer".
 
 REGLAS DE ESTILO:
 {estilo}
@@ -97,10 +102,17 @@ def _clean_sql(sql: str) -> str:
     return sql
 
 
+def for_user(text: str | None, fallback: str) -> str:
+    """Quita del texto del modelo cualquier SQL o nota interna antes de mostrarlo al usuario."""
+    text = _SQL_BLOCK.sub("", _INTERNAL_NOTE.sub("", text or "")).strip()
+    return text or fallback
+
+
 def _history_messages(history, include_sql: bool = True) -> list[dict]:
     msgs = []
     for h in history:
-        assistant = h["answer"]
+        # Se limpia también lo guardado: respuestas antiguas pueden traer la nota pegada.
+        assistant = for_user(h["answer"], MENSAJES["sin_datos"])
         if include_sql and h["sql_query"]:
             assistant += f"\n\n[SQL usado: {h['sql_query']}]"
         msgs.append({"role": "user", "content": h["question"]})
@@ -132,10 +144,10 @@ async def answer(user_id: str, prompt: str) -> RagResult:
             plan = _parse_json(raw)
         except (ValueError, json.JSONDecodeError):
             # El modelo respondió en texto libre: se toma como respuesta directa.
-            return RagResult(answer=raw, sql=None)
+            return RagResult(answer=for_user(raw, MENSAJES["error"]), sql=None)
 
         if not plan.get("needs_query"):
-            return RagResult(answer=plan.get("answer") or MENSAJES["sin_datos"], sql=None)
+            return RagResult(answer=for_user(plan.get("answer"), MENSAJES["sin_datos"]), sql=None)
 
         try:
             sql = _clean_sql(plan.get("sql") or "")
@@ -170,4 +182,4 @@ async def answer(user_id: str, prompt: str) -> RagResult:
         },
     ]
     text = await llm.chat(answer_messages)
-    return RagResult(answer=text, sql=sql)
+    return RagResult(answer=for_user(text, MENSAJES["error"]), sql=sql)

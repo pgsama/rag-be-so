@@ -51,7 +51,8 @@ async def history(
     limit: int = Query(10, ge=1, le=50),
 ):
     rows, has_more = await db.history_page(user_id, cursor, limit)
-    items = [Message(**r) for r in rows]
+    # Respuestas guardadas antes del filtro pueden traer SQL pegado: se limpian al mostrarlas.
+    items = [Message(**{**r, "answer": rag.for_user(r["answer"], rag.MENSAJES["sin_datos"])}) for r in rows]
     return HistoryResponse(
         items=items,
         next_cursor=items[-1].id if has_more and items else None,
